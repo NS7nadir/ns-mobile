@@ -31,8 +31,8 @@ async function signed(j){if(!j||!/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.te
   const e=new TextEncoder(),k=await crypto.subtle.importKey("raw",e.encode(L.nsm_k),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
   return j.sig.includes(hex(await crypto.subtle.sign("HMAC",k,e.encode("nsm1|"+L.nsm_s+"|"+j.url+"|"+j.t))))}
 async function lookup(){const f=L.nsm_s+".json";let seen=false;
-  for(const[u,o]of[["https://api.github.com/repos/"+REPO+"/contents/"+f+"?ref=adresse",{headers:{Accept:"application/vnd.github.raw+json"}}],
-                   ["https://raw.githubusercontent.com/"+REPO+"/adresse/"+f,{}]])
+  for(const[u,o]of[["https://api.github.com/repos/"+REPO+"/contents/"+f+"?ref=adresse&_="+Date.now(),{headers:{Accept:"application/vnd.github.raw+json"}}],
+                   ["https://raw.githubusercontent.com/"+REPO+"/adresse/"+f+"?_="+Date.now(),{}]])
     try{const r=await get(u,o,8000);if(!r.ok)continue;const j=await r.json();seen=true;
       if(await signed(j)){L.nsm_a=j.url;L.nsm_t=j.t;return"ok"}}catch(e){}
   return seen?"refus":"rien"}
