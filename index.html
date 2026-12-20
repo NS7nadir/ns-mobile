@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="fr"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; manifest-src 'self'; connect-src https://*.trycloudflare.com https://api.github.com https://raw.githubusercontent.com; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; manifest-src 'self'; worker-src 'self'; connect-src https://*.trycloudflare.com https://api.github.com https://raw.githubusercontent.com; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0f1115"><meta name="robots" content="noindex"><meta name="referrer" content="no-referrer">
 <title>NS Manager</title>
@@ -23,7 +23,9 @@ const REPO="NS7nadir/ns-mobile",L=localStorage,$=i=>document.getElementById(i);
 const say=(t,retry,form)=>{$("m").textContent=t;$("r").hidden=!retry;$("f").hidden=!form};
 const read=h=>{const q=new URLSearchParams(String(h).split("#")[1]||""),k=q.get("k")||"",s=q.get("s")||"";
   return/^[\w-]{43,64}$/.test(k)&&/^[0-9a-f]{12}$/.test(s)?{k,s}:null};
-const use=n=>{if(L.nsm_k!==n.k||L.nsm_s!==n.s){for(const x of["nsm_a","nsm_t","nsm_auth"])L.removeItem(x);sessionStorage.removeItem("nsm_auth");L.nsm_k=n.k;L.nsm_s=n.s}};
+// Copie de la page et des données (clés nsm_c:, écrites par la page de NS Server) : pour ouvrir l'application hors connexion.
+const forget=()=>{for(const s of[L,sessionStorage])Object.keys(s).filter(k=>k.startsWith("nsm_c:")).forEach(k=>s.removeItem(k));L.removeItem("nsm_page")};
+const use=n=>{if(L.nsm_k!==n.k||L.nsm_s!==n.s){forget();for(const x of["nsm_a","nsm_t","nsm_auth"])L.removeItem(x);sessionStorage.removeItem("nsm_auth");L.nsm_k=n.k;L.nsm_s=n.s}};
 const hex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("");
 async function get(u,o,ms){const c=new AbortController(),t=setTimeout(()=>c.abort(),ms);
   try{return await fetch(u,Object.assign({cache:"no-store",credentials:"omit",signal:c.signal},o))}finally{clearTimeout(t)}}
@@ -33,28 +35,33 @@ async function signed(j){if(!j||!/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.te
 async function lookup(){const f=L.nsm_s+".json";let seen=false;
   for(const[u,o]of[["https://api.github.com/repos/"+REPO+"/contents/"+f+"?ref=adresse&_="+Date.now(),{headers:{Accept:"application/vnd.github.raw+json"}}],
                    ["https://raw.githubusercontent.com/"+REPO+"/adresse/"+f+"?_="+Date.now(),{}]])
-    try{const r=await get(u,o,8000);if(!r.ok)continue;const j=await r.json();seen=true;
+    try{const r=await get(u,o,8000);if(!r.ok)continue;const j=await r.json();if(j&&j.t>=+(L.nsm_t||0))seen=true;   // une copie en retard chez GitHub ne compte pas
       if(await signed(j)){L.nsm_a=j.url;L.nsm_t=j.t;return"ok"}}catch(e){}
   return seen?"refus":"rien"}
 let last=0;
 const N=window.NSM={get a(){return L.nsm_a||""},
   headers:()=>({"X-NSM-Key":L.nsm_k,"X-NSM-Auth":sessionStorage.nsm_auth||L.nsm_auth||""}),
   save(t,keep){L.removeItem("nsm_auth");sessionStorage.removeItem("nsm_auth");if(t)(keep?L:sessionStorage).nsm_auth=t},
-  async moved(){if(Date.now()-last<60000)return false;last=Date.now();const a=N.a;return await lookup()==="ok"&&N.a!==a}};
-async function page(){if(!N.a)return null;
-  try{const r=await get(N.a+"/nsm/app",{headers:N.headers()},9000);return r.status===200?await r.text():r.status===404?"404":null}catch(e){return null}}
+  async moved(){if(Date.now()-last<90000)return false;last=Date.now();const a=N.a,w=await lookup();
+    N.refus=w==="refus";if(N.refus)forget();return w==="ok"&&N.a!==a}};
+async function page(ms){if(!N.a)return null;
+  try{const r=await get(N.a+"/nsm/app",{headers:N.headers()},ms||9000);return r.status===200?await r.text():r.status===404?"404":null}catch(e){return null}}
 async function open(){say("Connexion à NS Server…");
   const n=read(location.href);if(n)use(n);
   if(!L.nsm_k||!L.nsm_s)return say("Colle ton lien personnel (NS Server → Ajouts → Accès mobile NS Manager → Copier le lien).",false,true);
-  let h=await page();
-  if(h===null||h==="404"){const a=N.a,w=await lookup();
+  const copy=(L["nsm_c:me"]||sessionStorage["nsm_c:me"])&&L.nsm_page||"";
+  let h=copy&&navigator.onLine===false?null:await page(copy?6000:0);
+  if(h===null&&copy)h=copy;   // la page affiche la dernière sauvegarde et cherche NS Server elle-même
+  else if(h===null||h==="404"){const a=N.a,w=await lookup();
     if(w==="ok"&&(N.a!==a||h===null))h=await page();
-    else if(w==="refus"&&h===null)return say("Ce lien n'est plus valable. Demande le nouveau lien.",true,true)}
-  if(h==="404")return say("Accès retiré ou lien remplacé. Demande le nouveau lien.",true,true);
+    else if(w==="refus"&&h===null)return forget(),say("Ce lien n'est plus valable. Demande le nouveau lien.",true,true)}
+  if(h==="404")return forget(),say("Accès retiré ou lien remplacé. Demande le nouveau lien.",true,true);
   if(!h)return say("NS Server ne répond pas. Vérifie Internet, et que NS Server est ouvert avec son tunnel en marche.",true);
+  if(h!==copy&&h.includes("nsm_c:"))try{L.nsm_page=h}catch(e){}
   document.open();document.write(h);document.close()}
 $("r").onclick=open;
 $("f").onsubmit=e=>{e.preventDefault();const n=read($("l").value);if(!n)return say("Ce lien n'est pas complet.",false,true);use(n);location.hash="k="+n.k+"&s="+n.s;open()};
+if("serviceWorker"in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
 open();
 })();
 </script></body></html>
